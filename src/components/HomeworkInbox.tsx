@@ -22,6 +22,7 @@ type HomeworkInboxProps = {
   onDelete: (item: Homework) => void;
   onShow: (item: Homework) => void;
   onReset: () => void;
+  hint: string;
 };
 
 export function HomeworkInbox({
@@ -34,6 +35,7 @@ export function HomeworkInbox({
   onDelete,
   onShow,
   onReset,
+  hint,
 }: HomeworkInboxProps) {
   const counts = countBuckets(items, today);
   const visible = sortHomework(
@@ -45,7 +47,7 @@ export function HomeworkInbox({
     <section className="inbox" aria-labelledby="inbox-title">
       <div className="inbox-head">
         <h2 id="inbox-title">Задания</h2>
-        <p className="hint">Личный список для планирования. Его видите только вы в этом браузере.</p>
+        <p className="hint">{hint}</p>
       </div>
       <div className="filters" role="group" aria-label="Фильтр заданий">
         {FILTERS.map((item) => (

@@ -1,18 +1,21 @@
 import { Modal } from './Modal';
-import type { ConfirmState } from '../types';
+import type { ConfirmState, StorageWhere } from '../types';
 
 type ConfirmDialogProps = {
   state: ConfirmState;
+  where: StorageWhere;
   onCancel: () => void;
   onAccept: () => void;
 };
 
-export function ConfirmDialog({ state, onCancel, onAccept }: ConfirmDialogProps) {
+export function ConfirmDialog({ state, where, onCancel, onAccept }: ConfirmDialogProps) {
+  const place =
+    where === 'sqlite' ? 'локальной базы SQLite' : where === 'browser' ? 'этого браузера' : 'этого окна';
   const title = state.kind === 'delete' ? 'Удалить задание?' : 'Вернуть примеры?';
   const body =
     state.kind === 'delete'
-      ? `Задание по предмету «${state.subject}» будет удалено только из этого браузера. Восстановить его будет нельзя.`
-      : 'Текущие записи в этом браузере будут заменены демонстрационными заданиями.';
+      ? `Задание по предмету «${state.subject}» будет удалено из ${place}. Восстановить его будет нельзя.`
+      : `Текущие записи из ${place} будут заменены демонстрационными заданиями.`;
   const accept = state.kind === 'delete' ? 'Удалить' : 'Вернуть примеры';
   const decline = state.kind === 'delete' ? 'Оставить' : 'Не менять';
 

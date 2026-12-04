@@ -9,15 +9,16 @@ import { buildSeed } from './data/seed';
 import { defaultDueDate, formatLong, plural, todayISO, toISO } from './lib/dates';
 import { createId, foreignScheduleSource } from './lib/homeworkLogic';
 import { lessonTimings } from './lib/timing';
-import { loadHomework, saveHomework } from './storage/homeworkStore';
-import type { ConfirmState, EditorDraft, Homework, LessonSlot, TaskFilter } from './types';
+import { fetchHomework, putHomework } from './storage/databaseClient';
+import { STORAGE_KEY, loadHomework, parseStore, saveHomework } from './storage/homeworkStore';
+import type { ConfirmState, EditorDraft, Homework, LessonSlot, StorageWhere, TaskFilter } from './types';
 
 type Toast = { text: string; nonce: number };
 
 export function App() {
   const [now, setNow] = useState(() => new Date());
   const today = toISO(now);
-  const [stored, setStored] = useState(() => loadHomework(todayISO()));
+  const [stored, setStored] = useState<{ items: Homework[]; where: StorageWhere } | null>(null);
   const [date, setDate] = useState(today);
   const [view, setView] = useState<'schedule' | 'tasks'>('schedule');
   const [filter, setFilter] = useState<TaskFilter>('all');
@@ -28,20 +29,49 @@ export function App() {
 
   const lessons = useMemo(() => schedule.lessonsOn(date), [date]);
   const timings = useMemo(() => lessonTimings(date, lessons, now), [date, lessons, now]);
+  const items = stored?.items ?? [];
   const undoneDates = useMemo(() => {
     const dates = new Set<string>();
-    for (const item of stored.items) {
+    for (const item of items) {
       if (!item.done) dates.add(item.lessonDate);
     }
     return dates;
-  }, [stored.items]);
-  const openOnDay = stored.items.filter((item) => item.lessonDate === date && !item.done).length;
-  const openTotal = stored.items.filter((item) => !item.done).length;
+  }, [items]);
+  const openOnDay = items.filter((item) => item.lessonDate === date && !item.done).length;
+  const openTotal = items.filter((item) => !item.done).length;
   const sourceWarning = foreignScheduleSource(import.meta.env.VITE_SCHEDULE_SOURCE);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 30000);
     return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancel = false;
+    (async () => {
+      try {
+        const remote = await fetchHomework(controller.signal);
+        if (cancel) return;
+        if (!remote.initialized) {
+          const seeded = homeworkForNewDatabase();
+          await putHomework(seeded);
+          if (cancel) return;
+          setStored({ items: seeded, where: 'sqlite' });
+          return;
+        }
+        setStored({ items: remote.items, where: 'sqlite' });
+      } catch (error) {
+        if (cancel) return;
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        const local = loadHomework(todayISO());
+        setStored({ items: local.items, where: local.persistent ? 'browser' : 'memory' });
+      }
+    })();
+    return () => {
+      cancel = true;
+      controller.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -68,10 +98,43 @@ export function App() {
     setToast({ text, nonce: Date.now() });
   }
 
-  function commit(next: Homework[], message: string) {
+  function homeworkForNewDatabase(): Homework[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw === null) return buildSeed(todayISO());
+      const parsed = parseStore(raw);
+      return parsed ? parsed.items : buildSeed(todayISO());
+    } catch {
+      return buildSeed(todayISO());
+    }
+  }
+
+  function recorded(where: StorageWhere): string {
+    if (where === 'sqlite') return 'Записано в локальную базу SQLite.';
+    if (where === 'browser') return 'Записано в этом браузере.';
+    return 'Пока сохранено только на экране.';
+  }
+
+  async function commit(next: Homework[], action: string) {
+    if (!stored) return;
+    if (stored.where === 'sqlite') {
+      try {
+        await putHomework(next);
+        setStored({ items: next, where: 'sqlite' });
+        notify(`${action} ${recorded('sqlite')}`);
+      } catch {
+        setStored({ items: next, where: 'memory' });
+        notify('База не записала изменение. Оно пропадёт после закрытия вкладки.');
+      }
+      return;
+    }
     const saved = saveHomework(next);
-    setStored({ items: next, persistent: saved });
-    notify(saved ? message : 'Браузер не записал изменение. Оно пропадёт после закрытия вкладки.');
+    setStored({ items: next, where: saved ? 'browser' : 'memory' });
+    notify(
+      saved
+        ? `${action} ${recorded('browser')}`
+        : 'Браузер не записал изменение. Оно пропадёт после закрытия вкладки.',
+    );
   }
 
   function openCreate(lesson: LessonSlot) {
@@ -129,11 +192,11 @@ export function App() {
     if (!confirm) return;
     if (confirm.kind === 'delete') {
       commit(
-        stored.items.filter((item) => item.id !== confirm.id),
-        'Задание удалено из этого браузера.',
+        items.filter((item) => item.id !== confirm.id),
+        'Задание удалено.',
       );
     } else {
-      commit(buildSeed(today), 'Снова показаны демонстрационные задания. Они записаны в этом браузере.');
+      commit(buildSeed(today), 'Снова показаны демонстрационные задания.');
     }
     setConfirm(null);
   }
@@ -159,18 +222,26 @@ export function App() {
       </header>
       <div className="note-bar">
         <p className="wrap demo-note">
-          Прототип: расписание вымышленное. Задания пишутся только в этот браузер и не отправляются на сервер лицея.
+          Прототип: расписание вымышленное.{' '}
+          {!stored
+            ? 'Открываю локальную базу SQLite…'
+            : stored.where === 'sqlite'
+              ? 'Задания лежат в локальной базе SQLite на этом компьютере, файл data/lyceum.sqlite. На сервер лицея они не отправляются.'
+              : 'Локальная база недоступна, задания пишутся только в этот браузер и не отправляются на сервер лицея.'}
           {sourceWarning
             ? ' В настройках указан другой источник расписания — прототип его игнорирует и в сеть не ходит.'
             : ''}
         </p>
       </div>
-      {!stored.persistent ? (
+      {stored?.where === 'memory' ? (
         <div className="note-bar note-bar-warn">
-          <p className="wrap demo-note">
-            Браузер не сохранил данные на устройстве. Они пропадут после закрытия вкладки.
-          </p>
+          <p className="wrap demo-note">Записи не сохранились. Они пропадут после закрытия вкладки.</p>
         </div>
+      ) : null}
+      {!stored ? (
+        <main id="content" className="wrap layout">
+          <p className="empty">Открываю локальную базу…</p>
+        </main>
       ) : null}
 
       <div className="wrap view-switch" role="group" aria-label="Разделы">
@@ -196,7 +267,7 @@ export function App() {
         </button>
       </div>
 
-      <main id="content" className="wrap layout" data-view={view}>
+      {stored ? <main id="content" className="wrap layout" data-view={view}>
         <div className="schedule-col">
           <DateNav
             date={date}
@@ -211,37 +282,38 @@ export function App() {
             today={today}
             lessons={lessons}
             timings={timings}
-            homework={stored.items}
+            homework={items}
             targetId={target?.id ?? null}
             onAdd={openCreate}
             onEdit={openEdit}
             onDelete={askDelete}
             onToggle={(id) => {
-              const current = stored.items.find((item) => item.id === id);
+              const current = items.find((item) => item.id === id);
               if (!current) return;
               commit(
-                stored.items.map((item) => (item.id === id ? { ...item, done: !item.done } : item)),
-                current.done
-                  ? 'Задание снова в работе. Записано в этом браузере.'
-                  : 'Отмечено выполненным. Записано в этом браузере.',
+                items.map((item) => (item.id === id ? { ...item, done: !item.done } : item)),
+                current.done ? 'Задание снова в работе.' : 'Отмечено выполненным.',
               );
             }}
           />
         </div>
         <aside className="tasks-col" aria-label="Список заданий">
           <HomeworkInbox
-            items={stored.items}
+            items={items}
+            hint={
+              stored.where === 'sqlite'
+                ? 'Список читается из локальной базы SQLite на этом компьютере.'
+                : 'Локальная база недоступна. Список виден только в этом браузере.'
+            }
             today={today}
             filter={filter}
             onFilter={setFilter}
             onToggle={(id) => {
-              const current = stored.items.find((item) => item.id === id);
+              const current = items.find((item) => item.id === id);
               if (!current) return;
               commit(
-                stored.items.map((item) => (item.id === id ? { ...item, done: !item.done } : item)),
-                current.done
-                  ? 'Задание снова в работе. Записано в этом браузере.'
-                  : 'Отмечено выполненным. Записано в этом браузере.',
+                items.map((item) => (item.id === id ? { ...item, done: !item.done } : item)),
+                current.done ? 'Задание снова в работе.' : 'Отмечено выполненным.',
               );
             }}
             onEdit={openEdit}
@@ -250,10 +322,12 @@ export function App() {
             onReset={() => setConfirm({ kind: 'reset' })}
           />
         </aside>
-      </main>
+      </main> : null}
 
       <footer className="foot">
-        <p className="wrap">Лицей.ДЗ — учебный прототип. Это не сайт и не дневник лицея НГТУ, с их сервером связи нет.</p>
+        <p className="wrap">
+          Лицей.ДЗ — учебный прототип. Это не сайт и не дневник лицея НГТУ, с их сервером связи нет.
+        </p>
       </footer>
 
       {toast ? (
@@ -285,19 +359,22 @@ export function App() {
                 done: false,
                 createdAt: new Date().toISOString(),
               };
-              commit([...stored.items, item], fields.shiftedSunday
-                ? 'Задание добавлено. Воскресенье пропущено, срок перенесён на понедельник. Записано в этом браузере.'
-                : 'Задание добавлено и записано в этом браузере.');
+              commit(
+                [...items, item],
+                fields.shiftedSunday
+                  ? 'Задание добавлено. Воскресенье пропущено, срок перенесён на понедельник.'
+                  : 'Задание добавлено.',
+              );
             } else {
               commit(
-                stored.items.map((item) =>
+                items.map((item) =>
                   item.id === editor.homeworkId
                     ? { ...item, text: fields.text, dueDate: fields.dueDate, link: fields.link, note: fields.note }
                     : item,
                 ),
                 fields.shiftedSunday
                   ? 'Изменения записаны. Воскресенье пропущено, срок перенесён на понедельник.'
-                  : 'Изменения записаны в этом браузере.',
+                  : 'Изменения записаны.',
               );
             }
             setEditor(null);
@@ -305,7 +382,9 @@ export function App() {
         />
       ) : null}
 
-      {confirm ? <ConfirmDialog state={confirm} onCancel={() => setConfirm(null)} onAccept={acceptConfirm} /> : null}
+      {confirm && stored ? (
+        <ConfirmDialog state={confirm} where={stored.where} onCancel={() => setConfirm(null)} onAccept={acceptConfirm} />
+      ) : null}
     </>
   );
 }

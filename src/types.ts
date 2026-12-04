@@ -58,3 +58,5 @@ export type ScheduleSource = {
 };
 
 export type LessonTiming = 'past' | 'now' | 'next' | 'later';
+
+export type StorageWhere = 'sqlite' | 'browser' | 'memory';
