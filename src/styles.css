@@ -181,6 +181,7 @@ p {
   margin: 0;
   padding: 10px 0;
   font-size: 15px;
+  text-align: center;
 }
 
 .view-switch {
@@ -812,6 +813,7 @@ p {
 .foot p {
   margin: 0;
   font-size: 15px;
+  text-align: center;
 }
 
 @media (min-width: 720px) {
