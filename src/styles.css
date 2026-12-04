@@ -159,6 +159,14 @@ p {
   white-space: nowrap;
 }
 
+.account {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .note-bar {
   background: var(--blue-soft);
   border-bottom: 1px solid #d3e0f2;

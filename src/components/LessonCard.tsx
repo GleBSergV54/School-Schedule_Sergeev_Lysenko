@@ -14,6 +14,7 @@ type LessonCardProps = {
   onEdit: (item: Homework) => void;
   onDelete: (item: Homework) => void;
   onToggle: (id: string) => void;
+  canAssign: boolean;
 };
 
 export function LessonCard({
@@ -27,6 +28,7 @@ export function LessonCard({
   onEdit,
   onDelete,
   onToggle,
+  canAssign,
 }: LessonCardProps) {
   const elementId = `lesson-${date}-${lesson.id}`;
   return (
@@ -65,10 +67,18 @@ export function LessonCard({
       <section className="hw" aria-label={`Домашнее задание, ${lesson.subject}`}>
         <h5>Домашнее задание</h5>
         {lesson.cancelled ? (
-          <p className="hint">Пара отменена. Если задание всё же оставили — его можно записать сюда.</p>
+          <p className="hint">
+            {canAssign
+              ? 'Пара отменена. Если задание всё же оставили — его можно записать сюда.'
+              : 'Пара отменена. Если учитель оставил задание, оно появится здесь.'}
+          </p>
         ) : null}
         {homework.length === 0 ? (
-          <p className="empty">Пока ничего не записано. Добавьте задание, чтобы срок был рядом с этой парой.</p>
+          <p className="empty">
+            {canAssign
+              ? 'Пока ничего не записано. Задайте задание, чтобы срок был рядом с этой парой.'
+              : 'Учитель пока не задал ничего на эту пару.'}
+          </p>
         ) : (
           <ul className="hw-list">
             {homework.map((item) => {
@@ -77,6 +87,7 @@ export function LessonCard({
               return (
                 <li key={item.id} className={`hw-item is-${bucket}`}>
                   <p className="hw-text">{item.text}</p>
+                  {item.teacherName ? <p className="hw-note">Задал: {item.teacherName}</p> : null}
                   {item.note ? <p className="hw-note">{item.note}</p> : null}
                   {item.link ? (
                     href ? (
@@ -96,22 +107,28 @@ export function LessonCard({
                       <input type="checkbox" checked={item.done} onChange={() => onToggle(item.id)} />
                       <span>{item.done ? 'Выполнено' : 'Отметить выполненным'}</span>
                     </label>
-                    <button type="button" className="btn btn-ghost" onClick={() => onEdit(item)}>
-                      Изменить
-                    </button>
-                    <button type="button" className="btn btn-ghost" onClick={() => onDelete(item)}>
-                      Удалить
-                    </button>
+                    {canAssign ? (
+                      <>
+                        <button type="button" className="btn btn-ghost" onClick={() => onEdit(item)}>
+                          Изменить
+                        </button>
+                        <button type="button" className="btn btn-ghost" onClick={() => onDelete(item)}>
+                          Удалить
+                        </button>
+                      </>
+                    ) : null}
                   </div>
                 </li>
               );
             })}
           </ul>
         )}
-        <button type="button" className="btn btn-add" onClick={onAdd}>
-          <IconPlus />
-          Добавить задание
-        </button>
+        {canAssign ? (
+          <button type="button" className="btn btn-add" onClick={onAdd}>
+            <IconPlus />
+            Задать задание
+          </button>
+        ) : null}
       </section>
     </article>
   );

@@ -4,12 +4,24 @@ import { DateNav } from './components/DateNav';
 import { DaySchedule } from './components/DaySchedule';
 import { HomeworkDialog } from './components/HomeworkDialog';
 import { HomeworkInbox } from './components/HomeworkInbox';
+import { TeacherLogin } from './components/TeacherLogin';
 import { DEMO_CLASS, schedule } from './data';
 import { buildSeed } from './data/seed';
 import { defaultDueDate, formatLong, plural, todayISO, toISO } from './lib/dates';
 import { createId, foreignScheduleSource } from './lib/homeworkLogic';
 import { lessonTimings } from './lib/timing';
-import { fetchHomework, putHomework } from './storage/databaseClient';
+import {
+  createHomework,
+  deleteHomework,
+  fetchHomework,
+  fetchSession,
+  loginTeacher,
+  logoutTeacher,
+  putHomework,
+  updateHomework,
+  type TeacherSession,
+} from './storage/databaseClient';
+import { applyDoneMarks, clearDoneMarks, rememberDone } from './storage/doneMarks';
 import { STORAGE_KEY, loadHomework, parseStore, saveHomework } from './storage/homeworkStore';
 import type { ConfirmState, EditorDraft, Homework, LessonSlot, StorageWhere, TaskFilter } from './types';
 
@@ -26,6 +38,8 @@ export function App() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [target, setTarget] = useState<{ id: string; nonce: number } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [teacher, setTeacher] = useState<TeacherSession | null>(null);
+  const [loginOpen, setLoginOpen] = useState(false);
 
   const lessons = useMemo(() => schedule.lessonsOn(date), [date]);
   const timings = useMemo(() => lessonTimings(date, lessons, now), [date, lessons, now]);
@@ -40,6 +54,7 @@ export function App() {
   const openOnDay = items.filter((item) => item.lessonDate === date && !item.done).length;
   const openTotal = items.filter((item) => !item.done).length;
   const sourceWarning = foreignScheduleSource(import.meta.env.VITE_SCHEDULE_SOURCE);
+  const canAssign = stored ? (stored.where === 'sqlite' ? Boolean(teacher) : true) : false;
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 30000);
@@ -51,16 +66,20 @@ export function App() {
     let cancel = false;
     (async () => {
       try {
-        const remote = await fetchHomework(controller.signal);
+        const [remote, session] = await Promise.all([
+          fetchHomework(controller.signal),
+          fetchSession(controller.signal),
+        ]);
         if (cancel) return;
+        setTeacher(session);
         if (!remote.initialized) {
           const seeded = homeworkForNewDatabase();
           await putHomework(seeded);
           if (cancel) return;
-          setStored({ items: seeded, where: 'sqlite' });
+          setStored({ items: applyDoneMarks(seeded), where: 'sqlite' });
           return;
         }
-        setStored({ items: remote.items, where: 'sqlite' });
+        setStored({ items: applyDoneMarks(remote.items), where: 'sqlite' });
       } catch (error) {
         if (cancel) return;
         if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -137,7 +156,26 @@ export function App() {
     );
   }
 
+  function toggleDone(id: string) {
+    const current = items.find((item) => item.id === id);
+    if (!current || !stored) return;
+    const nextDone = !current.done;
+    const next = items.map((item) => (item.id === id ? { ...item, done: nextDone } : item));
+    const action = nextDone ? 'Отмечено выполненным.' : 'Задание снова в работе.';
+    if (stored.where === 'sqlite') {
+      rememberDone(id, nextDone);
+      setStored({ items: next, where: 'sqlite' });
+      notify(`${action} Отметка видна только в этом браузере.`);
+      return;
+    }
+    void commit(next, action);
+  }
+
   function openCreate(lesson: LessonSlot) {
+    if (!canAssign) {
+      setLoginOpen(true);
+      return;
+    }
     setEditor({
       mode: 'create',
       slotId: lesson.id,
@@ -188,17 +226,36 @@ export function App() {
     setTarget({ id: `lesson-${item.lessonDate}-${item.slotId}`, nonce: Date.now() });
   }
 
-  function acceptConfirm() {
-    if (!confirm) return;
-    if (confirm.kind === 'delete') {
-      commit(
-        items.filter((item) => item.id !== confirm.id),
+  async function acceptConfirm() {
+    if (!confirm || !stored) return;
+    const pending = confirm;
+    setConfirm(null);
+    if (stored.where === 'sqlite') {
+      try {
+        if (pending.kind === 'delete') {
+          await deleteHomework(pending.id);
+          setStored({ items: items.filter((item) => item.id !== pending.id), where: 'sqlite' });
+          notify('Задание удалено из общей базы.');
+        } else {
+          const seeded = buildSeed(today);
+          clearDoneMarks();
+          await putHomework(seeded);
+          setStored({ items: seeded, where: 'sqlite' });
+          notify('Снова показаны демонстрационные задания.');
+        }
+      } catch (reason) {
+        notify(reason instanceof Error ? reason.message : 'Не удалось изменить задания.');
+      }
+      return;
+    }
+    if (pending.kind === 'delete') {
+      void commit(
+        items.filter((item) => item.id !== pending.id),
         'Задание удалено.',
       );
     } else {
-      commit(buildSeed(today), 'Снова показаны демонстрационные задания.');
+      void commit(buildSeed(today), 'Снова показаны демонстрационные задания.');
     }
-    setConfirm(null);
   }
 
   return (
@@ -217,7 +274,29 @@ export function App() {
               <p>Задания рядом с расписанием</p>
             </div>
           </div>
-          <p className="group-pill">Демо-группа {DEMO_CLASS}</p>
+          <div className="account">
+            <p className="group-pill">Демо-группа {DEMO_CLASS}</p>
+            {teacher ? (
+              <>
+                <p className="group-pill">{teacher.name}</p>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    void logoutTeacher()
+                      .then(() => setTeacher(null))
+                      .catch(() => notify('Не удалось выйти.'));
+                  }}
+                >
+                  Выйти
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn btn-primary" onClick={() => setLoginOpen(true)}>
+                Войти как учитель
+              </button>
+            )}
+          </div>
         </div>
       </header>
       <div className="note-bar">
@@ -284,17 +363,11 @@ export function App() {
             timings={timings}
             homework={items}
             targetId={target?.id ?? null}
+            canAssign={canAssign}
             onAdd={openCreate}
             onEdit={openEdit}
             onDelete={askDelete}
-            onToggle={(id) => {
-              const current = items.find((item) => item.id === id);
-              if (!current) return;
-              commit(
-                items.map((item) => (item.id === id ? { ...item, done: !item.done } : item)),
-                current.done ? 'Задание снова в работе.' : 'Отмечено выполненным.',
-              );
-            }}
+            onToggle={toggleDone}
           />
         </div>
         <aside className="tasks-col" aria-label="Список заданий">
@@ -302,20 +375,16 @@ export function App() {
             items={items}
             hint={
               stored.where === 'sqlite'
-                ? 'Список читается из локальной базы SQLite на этом компьютере.'
+                ? teacher
+                  ? 'Вы вошли как учитель. Задание увидят все, кто откроет эту программу.'
+                  : 'Задания задаёт учитель. Галочка «выполнено» сохраняется только в этом браузере.'
                 : 'Локальная база недоступна. Список виден только в этом браузере.'
             }
+            canAssign={canAssign}
             today={today}
             filter={filter}
             onFilter={setFilter}
-            onToggle={(id) => {
-              const current = items.find((item) => item.id === id);
-              if (!current) return;
-              commit(
-                items.map((item) => (item.id === id ? { ...item, done: !item.done } : item)),
-                current.done ? 'Задание снова в работе.' : 'Отмечено выполненным.',
-              );
-            }}
+            onToggle={toggleDone}
             onEdit={openEdit}
             onDelete={askDelete}
             onShow={showInSchedule}
@@ -342,6 +411,46 @@ export function App() {
           draft={editor}
           onClose={() => setEditor(null)}
           onSave={(fields) => {
+            const sunday = fields.shiftedSunday ? ' Воскресенье пропущено, срок перенесён на понедельник.' : '';
+            if (stored?.where === 'sqlite') {
+              void (async () => {
+                try {
+                  if (editor.mode === 'create') {
+                    const saved = await createHomework({
+                      id: createId(),
+                      slotId: editor.slotId,
+                      lessonDate: editor.lessonDate,
+                      subject: editor.subject,
+                      subjectKey: editor.subjectKey,
+                      pair: editor.pair,
+                      startsAt: editor.startsAt,
+                      endsAt: editor.endsAt,
+                      text: fields.text,
+                      dueDate: fields.dueDate,
+                      link: fields.link,
+                      note: fields.note,
+                      done: false,
+                      createdAt: new Date().toISOString(),
+                    });
+                    setStored({ items: [...items, saved], where: 'sqlite' });
+                    notify(`Задание добавлено.${sunday}`);
+                  } else if (editor.homeworkId) {
+                    const saved = await updateHomework(editor.homeworkId, fields);
+                    setStored({
+                      items: items.map((item) =>
+                        item.id === editor.homeworkId ? { ...saved, done: item.done } : item,
+                      ),
+                      where: 'sqlite',
+                    });
+                    notify(`Изменения записаны.${sunday}`);
+                  }
+                  setEditor(null);
+                } catch (reason) {
+                  notify(reason instanceof Error ? reason.message : 'Не удалось записать задание.');
+                }
+              })();
+              return;
+            }
             if (editor.mode === 'create') {
               const item: Homework = {
                 id: createId(),
@@ -359,22 +468,15 @@ export function App() {
                 done: false,
                 createdAt: new Date().toISOString(),
               };
-              commit(
-                [...items, item],
-                fields.shiftedSunday
-                  ? 'Задание добавлено. Воскресенье пропущено, срок перенесён на понедельник.'
-                  : 'Задание добавлено.',
-              );
+              void commit([...items, item], `Задание добавлено.${sunday}`);
             } else {
-              commit(
+              void commit(
                 items.map((item) =>
                   item.id === editor.homeworkId
                     ? { ...item, text: fields.text, dueDate: fields.dueDate, link: fields.link, note: fields.note }
                     : item,
                 ),
-                fields.shiftedSunday
-                  ? 'Изменения записаны. Воскресенье пропущено, срок перенесён на понедельник.'
-                  : 'Изменения записаны.',
+                `Изменения записаны.${sunday}`,
               );
             }
             setEditor(null);
@@ -384,6 +486,17 @@ export function App() {
 
       {confirm && stored ? (
         <ConfirmDialog state={confirm} where={stored.where} onCancel={() => setConfirm(null)} onAccept={acceptConfirm} />
+      ) : null}
+      {loginOpen ? (
+        <TeacherLogin
+          onClose={() => setLoginOpen(false)}
+          onSubmit={loginTeacher}
+          onSuccess={(next) => {
+            setTeacher(next);
+            setLoginOpen(false);
+            notify(`Вы вошли как ${next.name}.`);
+          }}
+        />
       ) : null}
     </>
   );

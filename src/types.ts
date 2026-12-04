@@ -27,6 +27,7 @@ export type Homework = {
   note: string;
   done: boolean;
   createdAt: string;
+  teacherName?: string;
 };
 
 export type TaskFilter = 'all' | 'overdue' | 'today' | 'soon' | 'done';

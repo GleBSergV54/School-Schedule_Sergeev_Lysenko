@@ -4,6 +4,7 @@ import { createHomeworkDb } from './homeworkDb.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const defaultFile = join(root, 'data', 'lyceum.sqlite');
+const COOKIE = 'lyceum.session';
 
 let database;
 
@@ -30,6 +31,24 @@ function send(res, status, body) {
   res.end(payload);
 }
 
+function readCookie(req, name) {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const [key, ...rest] = part.trim().split('=');
+    if (key === name) return decodeURIComponent(rest.join('='));
+  }
+  return null;
+}
+
+function sessionCookie(token, maxAge) {
+  return `${COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
+}
+
+function currentTeacher(req) {
+  return getDb().teacherByToken(readCookie(req, COOKIE));
+}
+
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -48,43 +67,127 @@ function readBody(req, limit) {
   });
 }
 
+async function readJson(req, res) {
+  let raw = '';
+  try {
+    raw = await readBody(req, 1_000_000);
+  } catch (error) {
+    const tooLarge = error && typeof error === 'object' && error.code === 'too-large';
+    send(res, tooLarge ? 413 : 400, { error: tooLarge ? 'Слишком большой запрос.' : 'Не удалось прочитать запрос.' });
+    return null;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    send(res, 400, { error: 'Нужен JSON.' });
+    return null;
+  }
+}
+
 /** @returns {Promise<boolean>} true, если запрос обработан как API */
 export async function handleApi(req, res) {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  const db = () => getDb();
+
   if (url.pathname === '/api/health') {
-    const db = getDb();
-    send(res, 200, { ok: true, database: 'sqlite', file: 'data/lyceum.sqlite', initialized: db.isInitialized() });
+    send(res, 200, { ok: true, database: 'sqlite', file: 'data/lyceum.sqlite', initialized: db().isInitialized() });
     return true;
   }
+
+  if (url.pathname === '/api/session' && req.method === 'GET') {
+    send(res, 200, { teacher: currentTeacher(req) });
+    return true;
+  }
+
+  if (url.pathname === '/api/login' && req.method === 'POST') {
+    const data = await readJson(req, res);
+    if (!data) return true;
+    const session = db().login(data.login, data.password);
+    if (!session) {
+      send(res, 401, { error: 'Неверный логин или пароль.' });
+      return true;
+    }
+    res.setHeader('set-cookie', sessionCookie(session.token, 7 * 24 * 60 * 60));
+    send(res, 200, { teacher: session.teacher });
+    return true;
+  }
+
+  if (url.pathname === '/api/logout' && req.method === 'POST') {
+    db().logout(readCookie(req, COOKIE));
+    res.setHeader('set-cookie', sessionCookie('', 0));
+    send(res, 200, { ok: true });
+    return true;
+  }
+
+  const one = url.pathname.match(/^\/api\/homework\/([^/]+)$/);
+  if (one) {
+    const teacher = currentTeacher(req);
+    if (!teacher) {
+      send(res, 401, { error: 'Войдите как учитель.' });
+      return true;
+    }
+    const id = decodeURIComponent(one[1]);
+    if (req.method === 'PATCH') {
+      const data = await readJson(req, res);
+      if (!data) return true;
+      const result = db().updateOne(id, data);
+      if (!result.ok) {
+        send(res, 400, { error: result.error });
+        return true;
+      }
+      send(res, 200, { item: result.item });
+      return true;
+    }
+    if (req.method === 'DELETE') {
+      const result = db().deleteOne(id);
+      if (!result.ok) {
+        send(res, 404, { error: result.error });
+        return true;
+      }
+      send(res, 200, { ok: true });
+      return true;
+    }
+    res.setHeader('allow', 'PATCH, DELETE');
+    send(res, 405, { error: 'Метод не поддерживается.' });
+    return true;
+  }
+
   if (url.pathname !== '/api/homework') return false;
 
   if (req.method === 'GET') {
-    const db = getDb();
-    send(res, 200, { initialized: db.isInitialized(), items: db.isInitialized() ? db.list() : [] });
+    send(res, 200, { initialized: db().isInitialized(), items: db().isInitialized() ? db().list() : [] });
+    return true;
+  }
+
+  if (req.method === 'POST') {
+    const teacher = currentTeacher(req);
+    if (!teacher) {
+      send(res, 401, { error: 'Войдите как учитель, чтобы задать задание.' });
+      return true;
+    }
+    const data = await readJson(req, res);
+    if (!data) return true;
+    const result = db().insertOne(data.item, teacher.name);
+    if (!result.ok) {
+      send(res, 400, { error: result.error });
+      return true;
+    }
+    send(res, 200, { item: result.item });
     return true;
   }
 
   if (req.method === 'PUT') {
-    let raw = '';
-    try {
-      raw = await readBody(req, 1_000_000);
-    } catch (error) {
-      const tooLarge = error && typeof error === 'object' && error.code === 'too-large';
-      send(res, tooLarge ? 413 : 400, { error: tooLarge ? 'Слишком большой запрос.' : 'Не удалось прочитать запрос.' });
-      return true;
-    }
-    let data;
-    try {
-      data = JSON.parse(raw);
-    } catch {
-      send(res, 400, { error: 'Нужен JSON.' });
-      return true;
-    }
+    const data = await readJson(req, res);
+    if (!data) return true;
     if (!data || !Array.isArray(data.items)) {
       send(res, 400, { error: 'Нужен список заданий.' });
       return true;
     }
-    const result = getDb().replace(data.items);
+    if (db().isInitialized() && !currentTeacher(req)) {
+      send(res, 401, { error: 'Войдите как учитель, чтобы менять задания.' });
+      return true;
+    }
+    const result = db().replace(data.items);
     if (!result.ok) {
       send(res, 400, { error: result.error });
       return true;
@@ -93,7 +196,7 @@ export async function handleApi(req, res) {
     return true;
   }
 
-  res.setHeader('allow', 'GET, PUT');
+  res.setHeader('allow', 'GET, POST, PUT');
   send(res, 405, { error: 'Метод не поддерживается.' });
   return true;
 }

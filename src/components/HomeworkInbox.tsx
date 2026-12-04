@@ -23,6 +23,7 @@ type HomeworkInboxProps = {
   onShow: (item: Homework) => void;
   onReset: () => void;
   hint: string;
+  canAssign: boolean;
 };
 
 export function HomeworkInbox({
@@ -36,6 +37,7 @@ export function HomeworkInbox({
   onShow,
   onReset,
   hint,
+  canAssign,
 }: HomeworkInboxProps) {
   const counts = countBuckets(items, today);
   const visible = sortHomework(
@@ -80,6 +82,7 @@ export function HomeworkInbox({
                 </div>
                 <h3 className="task-subject">{item.subject}</h3>
                 <p className="hw-text">{item.text}</p>
+                {item.teacherName ? <p className="hw-note">Задал: {item.teacherName}</p> : null}
                 {item.note ? <p className="hw-note">{item.note}</p> : null}
                 {item.link ? (
                   href ? (
@@ -101,24 +104,30 @@ export function HomeworkInbox({
                   <button type="button" className="btn btn-ghost" onClick={() => onShow(item)}>
                     К паре
                   </button>
-                  <button type="button" className="btn btn-ghost" onClick={() => onEdit(item)}>
-                    Изменить
-                  </button>
-                  <button type="button" className="btn btn-ghost" onClick={() => onDelete(item)}>
-                    Удалить
-                  </button>
+                  {canAssign ? (
+                    <>
+                      <button type="button" className="btn btn-ghost" onClick={() => onEdit(item)}>
+                        Изменить
+                      </button>
+                      <button type="button" className="btn btn-ghost" onClick={() => onDelete(item)}>
+                        Удалить
+                      </button>
+                    </>
+                  ) : null}
                 </div>
               </li>
             );
           })}
         </ul>
       )}
-      <div className="inbox-foot">
-        <button type="button" className="btn btn-ghost" onClick={onReset}>
-          Вернуть примеры
-        </button>
-        <p className="hint">Кнопка заменяет текущие записи демонстрационными. Перед этим будет вопрос.</p>
-      </div>
+      {canAssign ? (
+        <div className="inbox-foot">
+          <button type="button" className="btn btn-ghost" onClick={onReset}>
+            Вернуть примеры
+          </button>
+          <p className="hint">Кнопка заменяет текущие записи демонстрационными. Перед этим будет вопрос.</p>
+        </div>
+      ) : null}
     </section>
   );
 }

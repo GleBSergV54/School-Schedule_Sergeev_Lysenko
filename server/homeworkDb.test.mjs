@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createHomeworkDb } from './homeworkDb.mjs';
+import { createHomeworkDb, DEMO_LOGIN, DEMO_PASSWORD, DEMO_TEACHER_NAME } from './homeworkDb.mjs';
 import { closeDb, handleApi } from './handleApi.mjs';
 
 function sample(id = 'hw-1') {
@@ -117,9 +117,68 @@ test('API отдаёт задания и принимает новый спис�
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ items: [{ id: 'nope' }] }),
     });
-    assert.equal(bad.status, 400);
+    assert.equal(bad.status, 401);
     const after = await fetch(`${base}/api/homework`).then((response) => response.json());
     assert.equal(after.items[0].id, 'api-1');
+  } finally {
+    closeDb();
+    delete process.env.LYCEUM_DB;
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('учитель входит и задаёт задание, ученик без входа не может', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lyceum-teacher-'));
+  closeDb();
+  process.env.LYCEUM_DB = join(dir, 'lyceum.sqlite');
+  const server = createServer((req, res) => {
+    handleApi(req, res).catch((error) => {
+      console.error(error);
+      res.statusCode = 500;
+      res.end();
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const denied = await fetch(`${base}/api/homework`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ item: sample('secret') }),
+    });
+    assert.equal(denied.status, 401);
+
+    const wrong = await fetch(`${base}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: DEMO_LOGIN, password: 'nope' }),
+    });
+    assert.equal(wrong.status, 401);
+
+    const logged = await fetch(`${base}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: DEMO_LOGIN, password: DEMO_PASSWORD }),
+    });
+    assert.equal(logged.status, 200);
+    const teacher = await logged.json();
+    assert.equal(teacher.teacher.name, DEMO_TEACHER_NAME);
+    const cookie = logged.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
+
+    const created = await fetch(`${base}/api/homework`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ item: sample('from-teacher') }),
+    });
+    assert.equal(created.status, 200);
+    const body = await created.json();
+    assert.equal(body.item.teacherName, DEMO_TEACHER_NAME);
+
+    const list = await fetch(`${base}/api/homework`).then((response) => response.json());
+    assert.equal(list.items[0].id, 'from-teacher');
+    assert.equal(list.items[0].teacherName, DEMO_TEACHER_NAME);
   } finally {
     closeDb();
     delete process.env.LYCEUM_DB;

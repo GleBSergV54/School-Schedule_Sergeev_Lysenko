@@ -13,6 +13,7 @@ type DayScheduleProps = {
   onAdd: (lesson: LessonSlot) => void;
   onEdit: (item: Homework) => void;
   onDelete: (item: Homework) => void;
+  canAssign: boolean;
   onToggle: (id: string) => void;
 };
 
@@ -27,6 +28,7 @@ export function DaySchedule({
   onEdit,
   onDelete,
   onToggle,
+  canAssign,
 }: DayScheduleProps) {
   if (lessons.length === 0) {
     return (
@@ -73,6 +75,7 @@ export function DaySchedule({
                 onEdit={onEdit}
                 onDelete={onDelete}
                 onToggle={onToggle}
+                canAssign={canAssign}
               />
             ))}
           </section>
