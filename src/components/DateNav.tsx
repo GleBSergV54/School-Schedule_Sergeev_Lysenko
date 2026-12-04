@@ -9,10 +9,11 @@ type DateNavProps = {
   undoneDates: Set<string>;
   lessonCount: number;
   openHomework: number;
+  loading: boolean;
   onChange: (date: string) => void;
 };
 
-export function DateNav({ date, today, undoneDates, lessonCount, openHomework, onChange }: DateNavProps) {
+export function DateNav({ date, today, undoneDates, lessonCount, openHomework, loading, onChange }: DateNavProps) {
   const days = Array.from({ length: 7 }, (_, index) => addDays(startOfWeekMonday(date), index));
 
   useEffect(() => {
@@ -33,7 +34,9 @@ export function DateNav({ date, today, undoneDates, lessonCount, openHomework, o
         <div className="date-heading">
           <h2>{formatLong(date)}</h2>
           <p className="day-summary">
-            {lessonCountPhrase(lessonCount)} {lessonCount > 0 ? openHomeworkPhrase(openHomework) : 'Можно посмотреть задания на другие дни.'}
+            {loading
+              ? 'Открываю расписание лицея…'
+              : `${lessonCountPhrase(lessonCount)} ${lessonCount > 0 ? openHomeworkPhrase(openHomework) : 'Можно посмотреть задания на другие дни.'}`}
           </p>
         </div>
         <button type="button" className="icon-btn" onClick={() => onChange(addDays(date, 1))} aria-label="Следующий день">

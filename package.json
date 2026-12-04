@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "start": "npm run build && node server/index.mjs",
-    "test": "vitest run && node --test server/homeworkDb.test.mjs"
+    "test": "vitest run && node --test server/homeworkDb.test.mjs && node --test server/lyceumSchedule.test.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",

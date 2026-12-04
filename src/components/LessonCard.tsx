@@ -2,6 +2,29 @@ import { StatusBadge } from './StatusBadge';
 import { IconPlus } from './Icons';
 import { bucketOf, duePhrase, safeHttpUrl } from '../lib/homeworkLogic';
 import type { Homework, LessonSlot, LessonTiming } from '../types';
+import type { PeriodWord } from './DaySchedule';
+
+const PERIOD_COPY: Record<
+  PeriodWord,
+  { past: string; next: string; cancelledTeacher: string; cancelledStudent: string; emptyTeacher: string; emptyStudent: string }
+> = {
+  урок: {
+    past: 'Урок прошёл',
+    next: 'Следующий',
+    cancelledTeacher: 'Урок отменён. Если задание всё же оставили — его можно записать сюда.',
+    cancelledStudent: 'Урок отменён. Если учитель оставил задание, оно появится здесь.',
+    emptyTeacher: 'Пока ничего не записано. Задайте задание, чтобы срок был рядом с этим уроком.',
+    emptyStudent: 'Учитель пока не задал ничего на этот урок.',
+  },
+  пара: {
+    past: 'Пара прошла',
+    next: 'Следующая',
+    cancelledTeacher: 'Пара отменена. Если задание всё же оставили — его можно записать сюда.',
+    cancelledStudent: 'Пара отменена. Если учитель оставил задание, оно появится здесь.',
+    emptyTeacher: 'Пока ничего не записано. Задайте задание, чтобы срок был рядом с этой парой.',
+    emptyStudent: 'Учитель пока не задал ничего на эту пару.',
+  },
+};
 
 type LessonCardProps = {
   lesson: LessonSlot;
@@ -15,6 +38,7 @@ type LessonCardProps = {
   onDelete: (item: Homework) => void;
   onToggle: (id: string) => void;
   canAssign: boolean;
+  periodWord: PeriodWord;
 };
 
 export function LessonCard({
@@ -29,8 +53,15 @@ export function LessonCard({
   onDelete,
   onToggle,
   canAssign,
+  periodWord,
 }: LessonCardProps) {
+  const copy = PERIOD_COPY[periodWord];
   const elementId = `lesson-${date}-${lesson.id}`;
+  const groupLabel = lesson.group
+    ? /^гр\.?/i.test(lesson.group)
+      ? lesson.group
+      : `подгруппа ${lesson.group}`
+    : '';
   return (
     <article
       id={elementId}
@@ -47,37 +78,25 @@ export function LessonCard({
         ) : timing === 'now' ? (
           <span className="flag flag-now">Идёт сейчас</span>
         ) : timing === 'next' ? (
-          <span className="flag flag-next">Следующая</span>
+          <span className="flag flag-next">{copy.next}</span>
         ) : timing === 'past' ? (
-          <span className="flag flag-past">Пара прошла</span>
+          <span className="flag flag-past">{copy.past}</span>
         ) : null}
       </div>
       <p className="meta">
-        {lesson.teacher}
-        <span aria-hidden="true"> · </span>
-        кабинет {lesson.room}
-        {lesson.group ? (
-          <>
-            <span aria-hidden="true"> · </span>
-            подгруппа {lesson.group}
-          </>
-        ) : null}
+        {[lesson.teacher, lesson.room ? `кабинет ${lesson.room}` : '', groupLabel].filter(Boolean).join(' · ')}
       </p>
 
       <section className="hw" aria-label={`Домашнее задание, ${lesson.subject}`}>
         <h5>Домашнее задание</h5>
         {lesson.cancelled ? (
           <p className="hint">
-            {canAssign
-              ? 'Пара отменена. Если задание всё же оставили — его можно записать сюда.'
-              : 'Пара отменена. Если учитель оставил задание, оно появится здесь.'}
+            {canAssign ? copy.cancelledTeacher : copy.cancelledStudent}
           </p>
         ) : null}
         {homework.length === 0 ? (
           <p className="empty">
-            {canAssign
-              ? 'Пока ничего не записано. Задайте задание, чтобы срок был рядом с этой парой.'
-              : 'Учитель пока не задал ничего на эту пару.'}
+            {canAssign ? copy.emptyTeacher : copy.emptyStudent}
           </p>
         ) : (
           <ul className="hw-list">

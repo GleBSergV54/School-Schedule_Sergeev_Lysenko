@@ -3,6 +3,8 @@ import { groupByPair } from '../data';
 import { plural, weekdayIndex } from '../lib/dates';
 import type { Homework, LessonSlot, LessonTiming } from '../types';
 
+export type PeriodWord = 'урок' | 'пара';
+
 type DayScheduleProps = {
   date: string;
   today: string;
@@ -15,6 +17,8 @@ type DayScheduleProps = {
   onDelete: (item: Homework) => void;
   canAssign: boolean;
   onToggle: (id: string) => void;
+  periodWord: PeriodWord;
+  emptyText: string;
 };
 
 export function DaySchedule({
@@ -29,16 +33,15 @@ export function DaySchedule({
   onDelete,
   onToggle,
   canAssign,
+  periodWord,
+  emptyText,
 }: DayScheduleProps) {
   if (lessons.length === 0) {
+    const sunday = weekdayIndex(date) === 0;
     return (
       <div className="empty-day">
-        <h3>В этот день пар нет</h3>
-        <p>
-          {weekdayIndex(date) === 0
-            ? 'Воскресенье выходной. Листайте к учебному дню: задания никуда не денутся и останутся в списке.'
-            : 'На эту дату в демонстрационном расписании занятий нет. Задания на другие дни остаются в списке.'}
-        </p>
+        <h3>{sunday ? 'В этот день занятий нет' : periodWord === 'урок' ? 'В этот день уроков нет' : 'В этот день пар нет'}</h3>
+        <p>{sunday ? 'Воскресенье выходной. Листайте к учебному дню: задания никуда не денутся и останутся в списке.' : emptyText}</p>
       </div>
     );
   }
@@ -52,9 +55,9 @@ export function DaySchedule({
             ? ` · ${group.lessons.length} ${plural(group.lessons.length, 'подгруппа', 'подгруппы', 'подгрупп')}`
             : '';
         return (
-          <section key={`${group.pair}-${group.start}`} className="pair" aria-label={`${group.pair} пара, ${group.start}–${group.end}${split}`}>
+          <section key={`${group.pair}-${group.start}`} className="pair" aria-label={`${group.pair} ${periodWord}, ${group.start}–${group.end}${split}`}>
             <h3 className="pair-title">
-              <span className="pair-index">{group.pair} пара</span>
+              <span className="pair-index">{group.pair} {periodWord}</span>
               <span className="pair-time">
                 {group.start}–{group.end}
               </span>
@@ -76,6 +79,7 @@ export function DaySchedule({
                 onDelete={onDelete}
                 onToggle={onToggle}
                 canAssign={canAssign}
+                periodWord={periodWord}
               />
             ))}
           </section>

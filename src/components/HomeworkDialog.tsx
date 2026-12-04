@@ -1,15 +1,17 @@
 import { useState, type FormEvent } from 'react';
 import { Modal } from './Modal';
 import { formatLong, normalizeDueDate } from '../lib/dates';
+import type { PeriodWord } from './DaySchedule';
 import type { EditorDraft } from '../types';
 
 type HomeworkDialogProps = {
   draft: EditorDraft;
+  periodWord: PeriodWord;
   onClose: () => void;
   onSave: (fields: { text: string; dueDate: string; link: string; note: string; shiftedSunday: boolean }) => void;
 };
 
-export function HomeworkDialog({ draft, onClose, onSave }: HomeworkDialogProps) {
+export function HomeworkDialog({ draft, periodWord, onClose, onSave }: HomeworkDialogProps) {
   const [text, setText] = useState(draft.text);
   const [dueDate, setDueDate] = useState(draft.dueDate);
   const [link, setLink] = useState(draft.link);
@@ -44,7 +46,7 @@ export function HomeworkDialog({ draft, onClose, onSave }: HomeworkDialogProps) 
       onClose={onClose}
     >
       <p className="hint">
-        {draft.subject}. {formatLong(draft.lessonDate)}. {draft.pair} пара, {draft.startsAt}–{draft.endsAt}.
+        {draft.subject}. {formatLong(draft.lessonDate)}. {draft.pair} {periodWord}, {draft.startsAt}–{draft.endsAt}.
       </p>
       <form onSubmit={submit}>
         <label className="field">

@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHomeworkDb } from './homeworkDb.mjs';
+import { dateInPeriod, isClassName, lessonsForDate, loadClassSchedule, periodOf } from './lyceumSchedule.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const defaultFile = join(root, 'data', 'lyceum.sqlite');
@@ -88,6 +89,41 @@ async function readJson(req, res) {
 export async function handleApi(req, res) {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const db = () => getDb();
+
+  if (url.pathname === '/api/lyceum/schedule') {
+    if (req.method !== 'GET') {
+      res.setHeader('allow', 'GET');
+      send(res, 405, { error: 'Метод не поддерживается.' });
+      return true;
+    }
+    const date = url.searchParams.get('date') || '';
+    const className = (url.searchParams.get('class') || '11-1').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      send(res, 400, { error: 'Нужна дата в формате ГГГГ-ММ-ДД.' });
+      return true;
+    }
+    if (!isClassName(className)) {
+      send(res, 400, { error: 'Такое имя класса запрашивать нельзя.' });
+      return true;
+    }
+    try {
+      const schedule = await loadClassSchedule(className);
+      const bounds = periodOf(schedule);
+      const covered = dateInPeriod(schedule, date);
+      send(res, 200, {
+        className,
+        date,
+        source: 'lyceum',
+        periodStart: bounds.start,
+        periodEnd: bounds.end,
+        covered,
+        lessons: covered ? lessonsForDate(schedule, className, date) : [],
+      });
+    } catch {
+      send(res, 502, { error: 'Расписание лицея сейчас недоступно.' });
+    }
+    return true;
+  }
 
   if (url.pathname === '/api/health') {
     send(res, 200, { ok: true, database: 'sqlite', file: 'data/lyceum.sqlite', initialized: db().isInitialized() });

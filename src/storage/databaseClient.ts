@@ -1,4 +1,4 @@
-import type { Homework } from '../types';
+import type { Homework, LessonSlot } from '../types';
 
 export type RemoteHomework = {
   initialized: boolean;
@@ -84,6 +84,25 @@ export async function updateHomework(
   if (!response.ok) await apiError(response, 'Не удалось изменить задание.');
   const data = (await response.json()) as { item: Homework };
   return data.item;
+}
+
+export type LyceumDay = {
+  className: string;
+  date: string;
+  source: 'lyceum';
+  periodStart: string | null;
+  periodEnd: string | null;
+  covered: boolean;
+  lessons: LessonSlot[];
+};
+
+export async function fetchLyceumDay(date: string, className: string, signal?: AbortSignal): Promise<LyceumDay> {
+  const query = new URLSearchParams({ date, class: className });
+  const response = await fetch(`/api/lyceum/schedule?${query}`, { signal, cache: 'no-store' });
+  if (!response.ok) throw new Error('lyceum');
+  const data = (await response.json()) as LyceumDay;
+  if (!data || data.source !== 'lyceum' || !Array.isArray(data.lessons)) throw new Error('lyceum');
+  return data;
 }
 
 export async function deleteHomework(id: string): Promise<void> {

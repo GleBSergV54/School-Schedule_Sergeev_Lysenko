@@ -1,19 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { DateNav } from './components/DateNav';
-import { DaySchedule } from './components/DaySchedule';
+import { DaySchedule, type PeriodWord } from './components/DaySchedule';
 import { HomeworkDialog } from './components/HomeworkDialog';
 import { HomeworkInbox } from './components/HomeworkInbox';
 import { TeacherLogin } from './components/TeacherLogin';
 import { DEMO_CLASS, schedule } from './data';
 import { buildSeed } from './data/seed';
 import { defaultDueDate, formatLong, plural, todayISO, toISO } from './lib/dates';
-import { createId, foreignScheduleSource } from './lib/homeworkLogic';
+import { createId } from './lib/homeworkLogic';
 import { lessonTimings } from './lib/timing';
 import {
   createHomework,
   deleteHomework,
   fetchHomework,
+  fetchLyceumDay,
   fetchSession,
   loginTeacher,
   logoutTeacher,
@@ -26,6 +27,21 @@ import { STORAGE_KEY, loadHomework, parseStore, saveHomework } from './storage/h
 import type { ConfirmState, EditorDraft, Homework, LessonSlot, StorageWhere, TaskFilter } from './types';
 
 type Toast = { text: string; nonce: number };
+
+type ShownSchedule = {
+  date: string;
+  source: 'lyceum' | 'demo';
+  lessons: LessonSlot[];
+  covered: boolean;
+  periodStart: string | null;
+  periodEnd: string | null;
+  className: string;
+};
+
+function dotted(iso: string): string {
+  const [year, month, day] = iso.split('-');
+  return `${day}.${month}.${year}`;
+}
 
 export function App() {
   const [now, setNow] = useState(() => new Date());
@@ -40,8 +56,12 @@ export function App() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [teacher, setTeacher] = useState<TeacherSession | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
+  const [shown, setShown] = useState<ShownSchedule | null>(null);
+  const [focus, setFocus] = useState<{ slotId: string; nonce: number } | null>(null);
 
-  const lessons = useMemo(() => schedule.lessonsOn(date), [date]);
+  const ready = shown?.date === date ? shown : null;
+  const lessons = ready?.lessons ?? [];
+  const periodWord: PeriodWord = ready?.source === 'demo' ? 'пара' : 'урок';
   const timings = useMemo(() => lessonTimings(date, lessons, now), [date, lessons, now]);
   const items = stored?.items ?? [];
   const undoneDates = useMemo(() => {
@@ -53,7 +73,6 @@ export function App() {
   }, [items]);
   const openOnDay = items.filter((item) => item.lessonDate === date && !item.done).length;
   const openTotal = items.filter((item) => !item.done).length;
-  const sourceWarning = foreignScheduleSource(import.meta.env.VITE_SCHEDULE_SOURCE);
   const canAssign = stored ? (stored.where === 'sqlite' ? Boolean(teacher) : true) : false;
 
   useEffect(() => {
@@ -92,6 +111,42 @@ export function App() {
       controller.abort();
     };
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancel = false;
+    (async () => {
+      try {
+        const remote = await fetchLyceumDay(date, DEMO_CLASS, controller.signal);
+        if (cancel) return;
+        setShown({
+          date,
+          source: 'lyceum',
+          lessons: remote.lessons,
+          covered: remote.covered,
+          periodStart: remote.periodStart,
+          periodEnd: remote.periodEnd,
+          className: remote.className,
+        });
+      } catch (error) {
+        if (cancel) return;
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        setShown({
+          date,
+          source: 'demo',
+          lessons: schedule.lessonsOn(date),
+          covered: true,
+          periodStart: null,
+          periodEnd: null,
+          className: DEMO_CLASS,
+        });
+      }
+    })();
+    return () => {
+      cancel = true;
+      controller.abort();
+    };
+  }, [date]);
 
   useEffect(() => {
     document.title = `Лицей.ДЗ · ${formatLong(date)}`;
@@ -218,13 +273,23 @@ export function App() {
   function showInSchedule(item: Homework) {
     setDate(item.lessonDate);
     setView('schedule');
-    const exists = schedule.lessonsOn(item.lessonDate).some((lesson) => lesson.id === item.slotId);
-    if (!exists) {
-      notify('В демонстрационном расписании на эту дату такой пары нет.');
-      return;
-    }
-    setTarget({ id: `lesson-${item.lessonDate}-${item.slotId}`, nonce: Date.now() });
+    setFocus({ slotId: item.slotId, nonce: Date.now() });
   }
+
+  useEffect(() => {
+    if (!focus || !ready || ready.date !== date) return;
+    const exists = ready.lessons.some((lesson) => lesson.id === focus.slotId);
+    if (!exists) {
+      notify(
+        ready.source === 'lyceum'
+          ? 'В расписании лицея на эту дату такого урока нет. Задание в списке остаётся.'
+          : 'В демонстрационном расписании на эту дату такой пары нет.',
+      );
+    } else {
+      setTarget({ id: `lesson-${date}-${focus.slotId}`, nonce: focus.nonce });
+    }
+    setFocus(null);
+  }, [focus, ready, date]);
 
   async function acceptConfirm() {
     if (!confirm || !stored) return;
@@ -258,6 +323,22 @@ export function App() {
     }
   }
 
+  const periodLabel =
+    ready?.periodStart && ready.periodEnd ? `${dotted(ready.periodStart)}–${dotted(ready.periodEnd)}` : '';
+  const scheduleSentence = !ready
+    ? 'Открываю расписание лицея. '
+    : ready.source === 'demo'
+      ? 'Сайт лицея не ответил, показано запасное демонстрационное расписание. '
+      : ready.covered
+        ? `Расписание класса ${ready.className} читается с сайта лицея${periodLabel ? `, период ${periodLabel}` : ''}. `
+        : `На эту дату лицей ещё не выложил расписание${periodLabel ? ` (на сайте есть ${periodLabel})` : ''}. `;
+  const emptyText =
+    ready?.source === 'demo'
+      ? 'На эту дату в демонстрационном расписании занятий нет. Задания на другие дни остаются в списке.'
+      : ready && !ready.covered && periodLabel
+        ? `Лицей выложил расписание с ${dotted(ready.periodStart!)} по ${dotted(ready.periodEnd!)}. На выбранную дату его нет. Задания в списке остаются.`
+        : 'На эту дату в расписании лицея занятий нет. Задания на другие дни остаются в списке.';
+
   return (
     <>
       <a className="skip" href="#content">
@@ -275,7 +356,7 @@ export function App() {
             </div>
           </div>
           <div className="account">
-            <p className="group-pill">Демо-группа {DEMO_CLASS}</p>
+            <p className="group-pill">{ready?.source === 'demo' ? `Демо-группа ${DEMO_CLASS}` : `Класс ${DEMO_CLASS}`}</p>
             {teacher ? (
               <>
                 <p className="group-pill">{teacher.name}</p>
@@ -301,15 +382,12 @@ export function App() {
       </header>
       <div className="note-bar">
         <p className="wrap demo-note">
-          Прототип: расписание вымышленное.{' '}
+          {scheduleSentence}
           {!stored
             ? 'Открываю локальную базу SQLite…'
             : stored.where === 'sqlite'
-              ? 'Задания лежат в локальной базе SQLite на этом компьютере, файл data/lyceum.sqlite. На сервер лицея они не отправляются.'
-              : 'Локальная база недоступна, задания пишутся только в этот браузер и не отправляются на сервер лицея.'}
-          {sourceWarning
-            ? ' В настройках указан другой источник расписания — прототип его игнорирует и в сеть не ходит.'
-            : ''}
+              ? 'Задания лежат в локальной базе SQLite на этом компьютере, файл data/lyceum.sqlite. В дневник лицея они не отправляются.'
+              : 'Локальная база недоступна, задания пишутся только в этот браузер и в дневник лицея не отправляются.'}
         </p>
       </div>
       {stored?.where === 'memory' ? (
@@ -354,21 +432,28 @@ export function App() {
             undoneDates={undoneDates}
             lessonCount={lessons.length}
             openHomework={openOnDay}
+            loading={!ready}
             onChange={setDate}
           />
-          <DaySchedule
-            date={date}
-            today={today}
-            lessons={lessons}
-            timings={timings}
-            homework={items}
-            targetId={target?.id ?? null}
-            canAssign={canAssign}
-            onAdd={openCreate}
-            onEdit={openEdit}
-            onDelete={askDelete}
-            onToggle={toggleDone}
-          />
+          {ready ? (
+            <DaySchedule
+              date={date}
+              today={today}
+              lessons={lessons}
+              timings={timings}
+              homework={items}
+              targetId={target?.id ?? null}
+              canAssign={canAssign}
+              onAdd={openCreate}
+              onEdit={openEdit}
+              onDelete={askDelete}
+              onToggle={toggleDone}
+              periodWord={periodWord}
+              emptyText={emptyText}
+            />
+          ) : (
+            <p className="empty">Открываю расписание лицея…</p>
+          )}
         </div>
         <aside className="tasks-col" aria-label="Список заданий">
           <HomeworkInbox
@@ -389,13 +474,14 @@ export function App() {
             onDelete={askDelete}
             onShow={showInSchedule}
             onReset={() => setConfirm({ kind: 'reset' })}
+            periodWord={periodWord}
           />
         </aside>
       </main> : null}
 
       <footer className="foot">
         <p className="wrap">
-          Лицей.ДЗ — учебный прототип. Это не сайт и не дневник лицея НГТУ, с их сервером связи нет.
+          Лицей.ДЗ — учебный прототип. Это не дневник лицея. Расписание читается с их сайта, домашние задания туда не отправляются.
         </p>
       </footer>
 
@@ -409,6 +495,7 @@ export function App() {
         <HomeworkDialog
           key={`${editor.mode}-${editor.homeworkId ?? editor.slotId}-${editor.lessonDate}`}
           draft={editor}
+          periodWord={periodWord}
           onClose={() => setEditor(null)}
           onSave={(fields) => {
             const sunday = fields.shiftedSunday ? ' Воскресенье пропущено, срок перенесён на понедельник.' : '';

@@ -10,6 +10,7 @@ import {
   sortHomework,
 } from '../lib/homeworkLogic';
 import { formatLessonWhen } from '../lib/dates';
+import type { PeriodWord } from './DaySchedule';
 import type { Homework, TaskFilter } from '../types';
 
 type HomeworkInboxProps = {
@@ -24,6 +25,7 @@ type HomeworkInboxProps = {
   onReset: () => void;
   hint: string;
   canAssign: boolean;
+  periodWord: PeriodWord;
 };
 
 export function HomeworkInbox({
@@ -38,6 +40,7 @@ export function HomeworkInbox({
   onReset,
   hint,
   canAssign,
+  periodWord,
 }: HomeworkInboxProps) {
   const counts = countBuckets(items, today);
   const visible = sortHomework(
@@ -77,7 +80,7 @@ export function HomeworkInbox({
                 <div className="task-top">
                   <StatusBadge bucket={bucket} />
                   <p className="task-when">
-                    {formatLessonWhen(item.lessonDate)} · {item.pair} пара · {item.startsAt}
+                    {formatLessonWhen(item.lessonDate)} · {item.pair} {periodWord} · {item.startsAt}
                   </p>
                 </div>
                 <h3 className="task-subject">{item.subject}</h3>
@@ -102,7 +105,7 @@ export function HomeworkInbox({
                     <span>{item.done ? 'Выполнено' : 'Отметить выполненным'}</span>
                   </label>
                   <button type="button" className="btn btn-ghost" onClick={() => onShow(item)}>
-                    К паре
+                    {periodWord === 'урок' ? 'К уроку' : 'К паре'}
                   </button>
                   {canAssign ? (
                     <>
